@@ -1,4 +1,4 @@
-# syntax=docker/dockerfile:1.7
+
 
 # ── Stage 1: Build ────────────────────────────────────────────
 FROM rust:1.93-slim@sha256:9663b80a1621253d30b146454f903de48f0af925c967be48c84745537cd35d8b AS builder
@@ -9,7 +9,7 @@ WORKDIR /app
 RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     --mount=type=cache,target=/var/lib/apt,sharing=locked \
     apt-get update && apt-get install -y \
-        pkg-config \
+    pkg-config \
     && rm -rf /var/lib/apt/lists/*
 
 # 1. Copy manifests and toolchain pin to cache dependencies with the same compiler
@@ -71,13 +71,16 @@ COPY --from=builder /app/zeroclaw /usr/local/bin/zeroclaw
 COPY dev/config.template.toml /zeroclaw-data/.zeroclaw/config.toml
 RUN chown 65534:65534 /zeroclaw-data/.zeroclaw/config.toml
 
+# Copy default workspace identity files (IDENTITY.md, SOUL.md, etc.)
+COPY dev/workspace/ /zeroclaw-data/workspace/
+RUN chown -R 65534:65534 /zeroclaw-data/workspace
+
 # Environment setup
 # Use consistent workspace path
 ENV ZEROCLAW_WORKSPACE=/zeroclaw-data/workspace
 ENV HOME=/zeroclaw-data
-# Defaults for local dev (Ollama) - matches config.template.toml
-ENV PROVIDER="ollama"
-ENV ZEROCLAW_MODEL="llama3.2"
+# NOTE: Do NOT set PROVIDER or ZEROCLAW_MODEL here — docker-compose env vars
+# would be shadowed by Dockerfile ENV defaults. Let config.toml + compose handle it.
 ENV ZEROCLAW_GATEWAY_PORT=3000
 
 # Note: API_KEY is intentionally NOT set here to avoid confusion.
