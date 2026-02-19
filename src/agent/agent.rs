@@ -458,7 +458,7 @@ impl Agent {
                     ChatRequest {
                         messages: &messages,
                         tools: if self.tool_dispatcher.should_send_tool_specs() {
-                            Some(&self.tool_specs)
+                        Some(&self.tool_specs)
                         } else {
                             None
                         },

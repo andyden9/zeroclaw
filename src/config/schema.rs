@@ -2723,6 +2723,13 @@ impl Config {
                 self.api_key = Some(key);
             }
         }
+
+        // API URL: ZEROCLAW_API_URL or API_URL (custom endpoint base URL)
+        if let Ok(url) = std::env::var("ZEROCLAW_API_URL").or_else(|_| std::env::var("API_URL")) {
+            if !url.is_empty() {
+                self.api_url = Some(url);
+            }
+        }
         // API Key: GLM_API_KEY overrides when provider is a GLM/Zhipu variant.
         if self.default_provider.as_deref().is_some_and(is_glm_alias) {
             if let Ok(key) = std::env::var("GLM_API_KEY") {
@@ -2871,6 +2878,18 @@ impl Config {
             }
         }
         // Proxy enabled flag: ZEROCLAW_PROXY_ENABLED
+        if let Ok(val) = std::env::var("ZEROCLAW_PROXY_ENABLED") {
+             if val == "1" || val.eq_ignore_ascii_case("true") {
+                 self.proxy.enabled = true;
+             }
+        }
+
+        // Agent Tool Dispatcher: ZEROCLAW_AGENT_TOOL_DISPATCHER
+        if let Ok(dispatcher) = std::env::var("ZEROCLAW_AGENT_TOOL_DISPATCHER") {
+            if !dispatcher.is_empty() {
+                self.agent.tool_dispatcher = dispatcher;
+            }
+        }
         let explicit_proxy_enabled = std::env::var("ZEROCLAW_PROXY_ENABLED")
             .ok()
             .as_deref()

@@ -7,6 +7,7 @@
 //! - Request timeouts (30s) to prevent slow-loris attacks
 //! - Header sanitization (handled by axum/hyper)
 
+use crate::agent::agent::Agent;
 use crate::channels::{Channel, SendMessage, WhatsAppChannel};
 use crate::config::Config;
 use crate::memory::{self, Memory, MemoryCategory};
@@ -36,8 +37,8 @@ use uuid::Uuid;
 
 /// Maximum request body size (64KB) — prevents memory exhaustion
 pub const MAX_BODY_SIZE: usize = 65_536;
-/// Request timeout (30s) — prevents slow-loris attacks
-pub const REQUEST_TIMEOUT_SECS: u64 = 30;
+/// Request timeout (120s) — allows time for agentic tool execution
+pub const REQUEST_TIMEOUT_SECS: u64 = 120;
 /// Sliding window used by gateway rate limiting.
 pub const RATE_LIMIT_WINDOW_SECS: u64 = 60;
 /// Fallback max distinct client keys tracked in gateway rate limiter.
@@ -709,9 +710,8 @@ async fn handle_webhook(
             .await;
     }
 
-    let provider_label = state
-        .config
-        .lock()
+    let config = state.config.lock().clone();
+    let provider_label = config
         .default_provider
         .clone()
         .unwrap_or_else(|| "unknown".to_string());
@@ -724,33 +724,16 @@ async fn handle_webhook(
             provider: provider_label.clone(),
             model: model_label.clone(),
         });
-    state
-        .observer
-        .record_event(&crate::observability::ObserverEvent::LlmRequest {
-            provider: provider_label.clone(),
-            model: model_label.clone(),
-            messages_count: 1,
-        });
 
-    match state
-        .provider
-        .simple_chat(message, &state.model, state.temperature)
-        .await
-    {
+    // Use the full Agent runtime (tools, memory, skills) instead of simple_chat
+    let agent_result = match Agent::from_config(&config) {
+        Ok(mut agent) => agent.run_single(message).await,
+        Err(e) => Err(e),
+    };
+
+    match agent_result {
         Ok(response) => {
             let duration = started_at.elapsed();
-            state
-                .observer
-                .record_event(&crate::observability::ObserverEvent::LlmResponse {
-                    provider: provider_label.clone(),
-                    model: model_label.clone(),
-                    duration,
-                    success: true,
-                    error_message: None,
-                });
-            state.observer.record_metric(
-                &crate::observability::traits::ObserverMetric::RequestLatency(duration),
-            );
             state
                 .observer
                 .record_event(&crate::observability::ObserverEvent::AgentEnd {
@@ -770,18 +753,6 @@ async fn handle_webhook(
 
             state
                 .observer
-                .record_event(&crate::observability::ObserverEvent::LlmResponse {
-                    provider: provider_label.clone(),
-                    model: model_label.clone(),
-                    duration,
-                    success: false,
-                    error_message: Some(sanitized.clone()),
-                });
-            state.observer.record_metric(
-                &crate::observability::traits::ObserverMetric::RequestLatency(duration),
-            );
-            state
-                .observer
                 .record_event(&crate::observability::ObserverEvent::Error {
                     component: "gateway".to_string(),
                     message: sanitized.clone(),
@@ -796,8 +767,8 @@ async fn handle_webhook(
                     cost_usd: None,
                 });
 
-            tracing::error!("Webhook provider error: {}", sanitized);
-            let err = serde_json::json!({"error": "LLM request failed"});
+            tracing::error!("Webhook agent error: {}", sanitized);
+            let err = serde_json::json!({"error": "Agent request failed"});
             (StatusCode::INTERNAL_SERVER_ERROR, Json(err))
         }
     }

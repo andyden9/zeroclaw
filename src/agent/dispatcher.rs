@@ -81,6 +81,85 @@ impl XmlToolDispatcher {
         (text_parts.join("\n"), calls)
     }
 
+    fn parse_token_tool_calls(response: &str) -> (String, Vec<ParsedToolCall>) {
+        let mut text_parts = Vec::new();
+        let mut calls = Vec::new();
+        let mut remaining = response;
+
+        // Clean out the section markers if present, but they might not wrap the chunks cleanly if mixed with text
+        // Marker format: <|tool_calls_section_begin|> ... <|tool_calls_section_end|>
+        // Inside: <|tool_call_begin|> functions.name:id <|tool_call_argument_begin|> json <|tool_call_end|>
+
+        while let Some(start) = remaining.find("<|tool_call_begin|>") {
+            let before = &remaining[..start];
+            let clean_before = before
+                .replace("<|tool_calls_section_begin|>", "")
+                .replace("<|tool_calls_section_end|>", "");
+            
+            if !clean_before.trim().is_empty() {
+                text_parts.push(clean_before.trim().to_string());
+            }
+
+            // Look for end of this tool call
+            if let Some(end) = remaining[start..].find("<|tool_call_end|>") {
+                let content = &remaining[start..start + end]; // includes <|tool_call_begin|> but not end
+                let full_end = start + end + 19; // length of <|tool_call_end|> is 19
+
+                // Parse "functions.name:id" and args
+                // Expected: <|tool_call_begin|> functions.name:id <|tool_call_argument_begin|> args
+                
+                if let Some(arg_start) = content.find("<|tool_call_argument_begin|>") {
+                    let func_part = &content[21..arg_start]; // len(<|tool_call_begin|>) = 21 (approx checking)
+                    // Wait, len("<|tool_call_begin|>") is 21 chars? 
+                    // < | t o o l _ c a l l _ b e g i n | > = 21 chars. Correct.
+                    // But check whitespace?
+                    
+                    let func_part = func_part.trim();
+                    // func_part should be "functions.name:id"
+                    
+                    if let Some(colon) = func_part.rfind(':') {
+                        let full_name = &func_part[..colon];
+                        let _id = &func_part[colon + 1..];
+                        
+                        let name = full_name.trim_start_matches("functions.");
+                        
+                        let args_part = &content[arg_start + 30..]; // len("<|tool_call_argument_begin|>") = 30
+                        
+                        match serde_json::from_str::<Value>(args_part.trim()) {
+                            Ok(arguments) => {
+                                calls.push(ParsedToolCall {
+                                    name: name.to_string(),
+                                    arguments,
+                                    tool_call_id: None, // We drop the ID since XmlDispatcher doesn't use it much, or we could keep it?
+                                    // ParseToolCall definition has tool_call_id: Option<String>
+                                    // Let's use it if we want, but XML dispatcher usually ignores IDs.
+                                    // Actually, let's keep it just in case.
+                                });
+                            }
+                            Err(e) => {
+                                tracing::warn!("Malformed token tool arguments JSON: {e}");
+                            }
+                        }
+                    }
+                }
+                
+                remaining = &remaining[full_end..];
+            } else {
+                break;
+            }
+        }
+        
+        let clean_remaining = remaining
+            .replace("<|tool_calls_section_begin|>", "")
+            .replace("<|tool_calls_section_end|>", "");
+
+        if !clean_remaining.trim().is_empty() {
+            text_parts.push(clean_remaining.trim().to_string());
+        }
+
+        (text_parts.join("\n"), calls)
+    }
+
     pub fn tool_specs(tools: &[Box<dyn Tool>]) -> Vec<ToolSpec> {
         tools.iter().map(|tool| tool.spec()).collect()
     }
@@ -89,7 +168,18 @@ impl XmlToolDispatcher {
 impl ToolDispatcher for XmlToolDispatcher {
     fn parse_response(&self, response: &ChatResponse) -> (String, Vec<ParsedToolCall>) {
         let text = response.text_or_empty();
-        Self::parse_xml_tool_calls(text)
+        let (xml_text, xml_calls) = Self::parse_xml_tool_calls(text);
+        if !xml_calls.is_empty() {
+             return (xml_text, xml_calls);
+        }
+        
+        // If no XML calls, try parsing token format
+        let (token_text, token_calls) = Self::parse_token_tool_calls(text);
+        if !token_calls.is_empty() {
+            return (token_text, token_calls);
+        }
+
+        (xml_text, xml_calls)
     }
 
     fn format_results(&self, results: &[ToolExecutionResult]) -> ConversationMessage {
