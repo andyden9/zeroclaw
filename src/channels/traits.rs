@@ -113,6 +113,35 @@ pub trait Channel: Send + Sync {
     ) -> anyhow::Result<()> {
         Ok(())
     }
+
+    /// Cancel and remove a previously sent draft message if the channel supports it.
+    async fn cancel_draft(&self, _recipient: &str, _message_id: &str) -> anyhow::Result<()> {
+        Ok(())
+    }
+
+    /// Add a reaction (emoji) to a message.
+    ///
+    /// `channel_id` is the platform channel/conversation identifier (e.g. Discord channel ID).
+    /// `message_id` is the platform-scoped message identifier (e.g. `discord_<snowflake>`).
+    /// `emoji` is the Unicode emoji to react with (e.g. "👀", "✅").
+    async fn add_reaction(
+        &self,
+        _channel_id: &str,
+        _message_id: &str,
+        _emoji: &str,
+    ) -> anyhow::Result<()> {
+        Ok(())
+    }
+
+    /// Remove a reaction (emoji) from a message previously added by this bot.
+    async fn remove_reaction(
+        &self,
+        _channel_id: &str,
+        _message_id: &str,
+        _emoji: &str,
+    ) -> anyhow::Result<()> {
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -184,6 +213,20 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn default_reaction_methods_return_success() {
+        let channel = DummyChannel;
+
+        assert!(channel
+            .add_reaction("chan_1", "msg_1", "\u{1F440}")
+            .await
+            .is_ok());
+        assert!(channel
+            .remove_reaction("chan_1", "msg_1", "\u{1F440}")
+            .await
+            .is_ok());
+    }
+
+    #[tokio::test]
     async fn default_draft_methods_return_success() {
         let channel = DummyChannel;
 
@@ -198,6 +241,7 @@ mod tests {
             .finalize_draft("bob", "msg_1", "final text")
             .await
             .is_ok());
+        assert!(channel.cancel_draft("bob", "msg_1").await.is_ok());
     }
 
     #[tokio::test]
